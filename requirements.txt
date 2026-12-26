@@ -1,0 +1,6 @@
+# Requires an OMX-compatible LeRobot setup. See README.md.
+lerobot
+numpy
+opencv-python
+pyarrow
+torch

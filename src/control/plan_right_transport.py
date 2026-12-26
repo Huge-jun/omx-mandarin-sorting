@@ -45,10 +45,26 @@ def solve_position(fk, target, seed):
     raise ValueError(f"No IK solution within tolerance at {target.tolist()}")
 
 
-def position_waypoints(start, release):
-    above_release = np.array([release[0], release[1], max(start[2], release[2])])
+def position_waypoints(start, release, level_traverse=True, travel_height_m=None,
+                       approach_inset_m=0.0, departure_inset_m=0.0, *, fixed_travel_height=False):
+    start, release = np.asarray(start, dtype=float), np.asarray(release, dtype=float)
+    if not np.isfinite([*start, *release, approach_inset_m, departure_inset_m]).all():
+        raise ValueError("Invalid Cartesian waypoint")
+    if travel_height_m is not None and not np.isfinite(travel_height_m):
+        raise ValueError("Invalid travel height")
+    if fixed_travel_height and (travel_height_m is None or not level_traverse):
+        raise ValueError("Fixed traversal requires a travel height")
+    stops = [start]
+    if level_traverse:
+        height = max(start[2], release[2])
+        if travel_height_m is not None:
+            height = travel_height_m if fixed_travel_height else max(height, travel_height_m)
+        # Positive insets bring the horizontal segment closer to the arm base.
+        stops.extend([np.array([start[0] - departure_inset_m, start[1], height]),
+                      np.array([release[0] - approach_inset_m, release[1], height])])
+    stops.append(release)
     waypoints = [start]
-    for begin, end in ((start, above_release), (above_release, release)):
+    for begin, end in zip(stops, stops[1:]):
         distance = np.linalg.norm(end - begin)
         if distance > 0:
             steps = int(np.ceil(distance / WAYPOINT_SPACING_M))
@@ -56,18 +72,23 @@ def position_waypoints(start, release):
     return waypoints
 
 
-def plan(fk, start_joints, taught_release):
+def plan(fk, start_joints, taught_release, level_traverse=True, solver=None, travel_height_m=None,
+         approach_inset_m=0.0, departure_inset_m=0.0, *, fixed_travel_height=False):
     release_xyz = np.array(taught_release["xyz_m"])
     release_joint_map = taught_release["joint_positions_normalized"]
     release_joints = np.array([release_joint_map[field] for field in POSITION_FIELDS])
     start_xyz = tool_position(fk, start_joints)
-    targets = position_waypoints(start_xyz, release_xyz)
+    targets = position_waypoints(start_xyz, release_xyz, level_traverse, travel_height_m,
+                                 approach_inset_m, departure_inset_m,
+                                 fixed_travel_height=fixed_travel_height)
     rows = []
     for index, target in enumerate(targets):
         fraction = index / max(1, len(targets) - 1)
         seed = start_joints * (1 - fraction) + release_joints * fraction
-        joints = solve_position(fk, target, seed)
+        joints = solve_position(fk, target, seed) if solver is None else solver(target, seed)
         actual = tool_position(fk, joints)
+        if not np.isfinite(actual).all() or np.linalg.norm(target - actual) > MAX_POSITION_ERROR_M:
+            raise ValueError("Waypoint exceeds forward kinematics tolerance")
         rows.append({
             "target_xyz_m": target.tolist(),
             "fk_xyz_m": actual.tolist(),

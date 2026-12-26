@@ -1,0 +1,12 @@
+{
+  "left": {
+    "target_z_m": 0.17,
+    "max_vertical_speed_m_s": 0.025,
+    "settle_s": 0.4
+  },
+  "right": {
+    "target_z_m": 0.17,
+    "max_vertical_speed_m_s": 0.025,
+    "settle_s": 0.4
+  }
+}
